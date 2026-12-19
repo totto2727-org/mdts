@@ -22,7 +22,7 @@ See the [CLI prerequisites](packages/cli/README.md#prerequisites), [core prerequ
 
 ## Setup
 
-See [CLI installation](packages/cli/README.md#setup) for normal document authoring,, [core installation](packages/core/README.md#setup) for programmatic use, or [plugin installation](packages/vite/README.md#setup) for a custom Vite integration.
+See [CLI installation](packages/cli/README.md#setup) for normal document authoring, [core installation](packages/core/README.md#setup) for programmatic use, or [plugin installation](packages/vite/README.md#setup) for a custom Vite integration.
 
 ## API
 

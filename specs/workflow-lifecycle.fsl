@@ -1,0 +1,112 @@
+fsl 5
+
+// Core build, compile, lint, and CLI lifecycle contracts for mdts
+// (packages/core/src/build.ts, packages/core/src/lint.ts, packages/cli/src/cli.ts, packages/vite/src/compiler.ts).
+spec MdtsWorkflowLifecycle {
+  enum Operation {
+    Idle, CompileOwned, CompileBorrowed, Build, LintCli
+  }
+
+  enum PathSafety {
+    WithinRoot, EscapesRoot
+  }
+
+  enum LintOutcome {
+    Clean, WarningsOnly, HasErrors
+  }
+
+  enum ServerState {
+    None, OwnedClosed, BorrowedOpen
+  }
+
+  state {
+    operation: Operation, pathSafety: PathSafety, lintOutcome: LintOutcome,
+    serverState: ServerState, outputCleared: Bool, outputWritten: Bool,
+    compileFailed: Bool, cliExitNonZero: Bool
+  }
+
+  init {
+    operation = Idle pathSafety = WithinRoot lintOutcome = Clean
+    serverState = None outputCleared = false outputWritten = false
+    compileFailed = false cliExitNonZero = false
+  }
+
+  @requirement("REQ-MDTS-001", "compileMarkdownDocuments uses an owned Vite server, closes it on completion or failure, and never touches the output directory")
+  action compileOwned(p: PathSafety) {
+    operation = CompileOwned pathSafety = p
+    compileFailed = p == EscapesRoot
+    serverState = OwnedClosed
+    outputCleared = false outputWritten = false cliExitNonZero = false
+  }
+
+  @requirement("REQ-MDTS-002", "compileResolvedMarkdownDocuments with a borrowed Vite server never closes the caller's server and never touches the output directory")
+  action compileBorrowed(p: PathSafety) {
+    operation = CompileBorrowed pathSafety = p
+    compileFailed = p == EscapesRoot
+    serverState = BorrowedOpen
+    outputCleared = false outputWritten = false cliExitNonZero = false
+  }
+
+  @requirement("REQ-MDTS-003", "buildMarkdown replaces the configured output directory only after compilation succeeds")
+  action build(p: PathSafety) {
+    let failed = p == EscapesRoot
+    operation = Build pathSafety = p
+    compileFailed = failed
+    serverState = OwnedClosed
+    outputCleared = not failed outputWritten = not failed
+    cliExitNonZero = failed
+  }
+
+  @requirement("REQ-MDTS-004", "lintMarkdown compiles in memory without touching the output directory and CLI exits non-zero only on compile failure or error-severity diagnostics")
+  action lintCli(p: PathSafety, l: LintOutcome) {
+    let failed = p == EscapesRoot
+    operation = LintCli pathSafety = p lintOutcome = l
+    compileFailed = failed
+    serverState = OwnedClosed
+    outputCleared = false outputWritten = false
+    cliExitNonZero = failed or l == HasErrors
+  }
+
+  @requirement("INV-MDTS-001", "Non-build operations (compile and lint) never clear or write the output directory")
+  invariant NonBuildNeverWritesOutput {
+    operation != Build => not outputCleared and not outputWritten
+  }
+
+  @requirement("INV-MDTS-002", "A document directory escaping the Vite root always fails compilation and never clears or writes output")
+  invariant RootEscapeFailsSafely {
+    operation != Idle and pathSafety == EscapesRoot =>
+    compileFailed and not outputCleared and not outputWritten
+  }
+
+  @requirement("INV-MDTS-003", "Borrowed Vite servers remain open while owned servers are always closed")
+  invariant ServerOwnershipPreserved {
+    (operation == CompileBorrowed => serverState == BorrowedOpen)
+    and((operation == CompileOwned or operation == Build or operation == LintCli) => serverState == OwnedClosed)
+  }
+
+  @requirement("INV-MDTS-004", "CLI lint exits 0 when compilation succeeds with no error-severity diagnostics")
+  invariant WarningsAloneExitZero {
+    operation == LintCli and not compileFailed and lintOutcome != HasErrors =>
+    not cliExitNonZero
+  }
+
+  @requirement("REQ-MDTS-005", "Successful build clears and writes output and closes its owned server")
+  reachable BuildSucceeds {
+    operation == Build and not compileFailed and outputCleared and outputWritten and serverState == OwnedClosed
+  }
+
+  @requirement("REQ-MDTS-006", "Borrowed compile succeeds without closing the caller's server")
+  reachable BorrowedCompileSucceeds {
+    operation == CompileBorrowed and not compileFailed and serverState == BorrowedOpen and not outputWritten
+  }
+
+  @requirement("REQ-MDTS-007", "Lint with warnings only exits zero without writing output")
+  reachable LintWarningsExitZero {
+    operation == LintCli and lintOutcome == WarningsOnly and not compileFailed and not cliExitNonZero
+  }
+
+  @requirement("REQ-MDTS-008", "Lint with errors exits non-zero without writing output")
+  reachable LintErrorsExitNonZero {
+    operation == LintCli and lintOutcome == HasErrors and not compileFailed and cliExitNonZero and not outputWritten
+  }
+}
